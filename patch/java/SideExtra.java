@@ -40,9 +40,9 @@ public final class SideExtra {
     }
 
     // ---- file list: append read progress to the date text ----
-    private static Field fDir, fArr, fCnt, eC, eF, eG;
+    private static Field fDir, fArr, fCnt, eC, eF, eG, eE;
     private static long mapAt;
-    private static final java.util.HashMap<String, int[]> progMap = new java.util.HashMap<String, int[]>();
+    private static final java.util.HashMap<String, Object[]> progMap = new java.util.HashMap<String, Object[]>();
 
     public static String prog(String date, String name) {
         try {
@@ -66,14 +66,20 @@ public final class SideExtra {
                     if (e == null) continue;
                     if (eC == null) {
                         Class<?> k = e.getClass();
-                        eC = k.getField("c"); eF = k.getField("f"); eG = k.getField("g");
+                        eC = k.getField("c"); eF = k.getField("f"); eG = k.getField("g"); eE = k.getField("e");
                     }
-                    progMap.put((String) eC.get(e), new int[]{eF.getInt(e), eG.getInt(e)});
+                    progMap.put((String) eC.get(e), new Object[]{eF.getInt(e), eG.getInt(e), eE.get(e)});
                 }
                 mapAt = now;
             }
-            int[] v = progMap.get(fDir.get(null) + name);
-            if (v != null && v[0] > 0 && v[1] > 0) return date + "  ·  읽음 " + Math.min(100, v[1] * 100 / v[0]) + "%";
+            Object[] v = progMap.get(fDir.get(null) + name);
+            if (v != null) {
+                int tot = (Integer) v[0], cur = (Integer) v[1];
+                String when = (String) v[2]; // last-read time, 'yyyy-MM-dd HH:mm:ss'; 1970 = never
+                if (when != null && when.length() >= 16 && !when.startsWith("1970")) date = when.substring(0, 16);
+                if (tot > 0 && cur > 0) return date + "  ·  읽음 " + Math.min(100, cur * 100 / tot) + "%";
+                return date;
+            }
         } catch (Throwable t) { /* no progress shown */ }
         return date;
     }

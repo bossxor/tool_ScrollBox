@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | 패키지 | `com.bossxor.scrollbox` |
-| 버전 | **1.0.13** (versionCode **113**) |
+| 버전 | **1.0.14** (versionCode **114**) |
 | minSdk / targetSdk | 9 / 28 |
 | 기반 | legacy viewer patch (패키지·브랜딩 교체) |
 | 저장소 | https://github.com/bossxor/tool_ScrollBox |
@@ -16,7 +16,7 @@
 ## 다운로드
 
 - 작업 로그: [bossxor.netlify.app](https://bossxor.netlify.app/)
-- APK: [`ScrollBox.apk`](https://github.com/bossxor/tool_ScrollBox/raw/main/releases/ScrollBox.apk) (v1.0.13)
+- APK: [`ScrollBox.apk`](https://github.com/bossxor/tool_ScrollBox/raw/main/releases/ScrollBox.apk) (v1.0.14)
 
 ```bash
 adb install -r releases/ScrollBox.apk
@@ -36,13 +36,14 @@ adb install releases/ScrollBox.apk
 
 ### 추가
 - 앱 잠금: **PIN 또는 패턴 중 택1**(+ 선택적 **생체**: 지문 성공 시 바로 입장, 실패 시 PIN/패턴) + **재잠금 타임아웃**(즉시/1/5/15분)
-- 사이드바 하단 버전 표시 (`ScrollBox 1.0.13`)
+- 사이드바 하단 버전 표시 (`ScrollBox 1.0.14`)
 - 뷰어: 하단 내비만 숨기고, **상태바 표시함** 설정 존중
 - **페이지 넘김**: 상하 터치 시 1줄 겹침 — 스크롤 후 넘김에서 한 줄 건너뜀 완화
 - **백업/복원**: 설정·최근목록·책갈피(이어읽기 위치)·테마 설정값(배경 이미지 제외)·파일별 인코딩 — 생성 직후 공유 시트
 - Android 11+: **모든 파일 접근** 안내 (파일 목록 진입 시)
 - 텍스트: 경로별 인코딩 자동 고정(감지 결과 저장·재오픈 시 복원)
 
+- **1.0.14**: 파일 목록 날짜를 마지막으로 읽은 날짜+시간으로 표시, 읽고 돌아오면 목록 즉시 갱신
 - **1.0.13**: 시작 시 파일 목록이 ~30초 늦게 뜨던 문제 수정(옛 GCM 푸시 등록이 AsyncTask 큐를 막던 것 제거)
 - **1.0.12**: 파일 목록 첫 로딩 지연 수정(읽음 진행률 조회 O(n²) → 캐시 맵)
 - **1.0.11**: 시작 시 지문 후 PIN/패턴 재입력되던 이중 잠금 화면 수정, 잠금 방식 택1 UI, 사이드바 확대·개선
