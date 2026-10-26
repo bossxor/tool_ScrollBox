@@ -40,7 +40,9 @@ public final class SideExtra {
     }
 
     // ---- file list: append read progress to the date text ----
-    private static Field fDir, fArr, fCnt;
+    private static Field fDir, fArr, fCnt, eC, eF, eG;
+    private static long mapAt;
+    private static final java.util.HashMap<String, int[]> progMap = new java.util.HashMap<String, int[]>();
 
     public static String prog(String date, String name) {
         try {
@@ -53,23 +55,28 @@ public final class SideExtra {
                 fCnt = ij.getDeclaredField("q");
                 fCnt.setAccessible(true);
             }
-            String path = fDir.get(null) + name;
-            Object arr = fArr.get(null);
-            int n = Math.min(fCnt.getInt(null), Array.getLength(arr));
-            for (int i = 0; i < n; i++) {
-                Object e = Array.get(arr, i);
-                if (e == null) continue;
-                Class<?> k = e.getClass();
-                if (path.equals(k.getField("c").get(e))) {
-                    int tot = k.getField("f").getInt(e), cur = k.getField("g").getInt(e);
-                    if (tot > 0 && cur > 0) return date + "  ·  읽음 " + Math.min(100, cur * 100 / tot) + "%";
-                    break;
+            // ponytail: map rebuilt at most every 500ms (was O(n^2) reflection per list render)
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - mapAt > 500) {
+                Object arr = fArr.get(null);
+                int n = Math.min(fCnt.getInt(null), Array.getLength(arr));
+                progMap.clear();
+                for (int i = 0; i < n; i++) {
+                    Object e = Array.get(arr, i);
+                    if (e == null) continue;
+                    if (eC == null) {
+                        Class<?> k = e.getClass();
+                        eC = k.getField("c"); eF = k.getField("f"); eG = k.getField("g");
+                    }
+                    progMap.put((String) eC.get(e), new int[]{eF.getInt(e), eG.getInt(e)});
                 }
+                mapAt = now;
             }
+            int[] v = progMap.get(fDir.get(null) + name);
+            if (v != null && v[0] > 0 && v[1] > 0) return date + "  ·  읽음 " + Math.min(100, v[1] * 100 / v[0]) + "%";
         } catch (Throwable t) { /* no progress shown */ }
         return date;
     }
-
     // ---- sidebar ----
     private static String[] favs(Context c) {
         String s = sp(c).getString("favs", "");
