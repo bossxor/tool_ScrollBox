@@ -60,17 +60,25 @@ def nodes():
 def find(entries, label):
     return next((n for n in entries if n.get("text") == label or n.get("content-desc") == label), None)
 
-def poll(fun, timeout=35):
+def poll(fun, timeout=35, stage="reading"):
     end = time.monotonic() + timeout
+    last = []
     while time.monotonic() < end:
         try:
-            value = fun(nodes())
+            last = nodes()
+            value = fun(last)
             if value is not None and value is not False:
                 return value
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(.2)
-    raise AssertionError("Expected reading UI not reached")
+    hints = ("파일", "최근", "Download", "뒤로", "파일을 열 수 없습니다", "저장소 권한 필요", "TEST-LINE-0000",
+             pathlib.PurePosixPath(fixture).name)
+    present = [hint for hint in hints if any(hint in n.get("text", "") or hint in n.get("content-desc", "") for n in last)]
+    resumed = any(package + "/" in line for line in shell("dumpsys", "activity", "activities", check=False).splitlines()
+                  if "ResumedActivity" in line)
+    print(f"UI diagnostic {stage}: node_count={len(last)} matched={present} progress={progress(last)} resumed={resumed}", flush=True)
+    raise AssertionError("Expected reading UI not reached: " + stage)
 
 def tap(node):
     x1,y1,x2,y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
@@ -78,7 +86,24 @@ def tap(node):
     shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
 def progress(entries):
-    return next((int(n.get("text")[:-1]) for n in entries if re.fullmatch(r"\d+%", n.get("text", ""))), None)
+    for n in entries:
+        for label in (n.get("text", ""), n.get("content-desc", "")):
+            match = re.fullmatch(r"(\d+)%", label.strip())
+            if match:
+                return int(match[1])
+    return None
+
+def entry(entries, label):
+    return next((n for n in entries if label in n.get("text", "") or label in n.get("content-desc", "")), None)
+
+def browse_to(label, stage):
+    for _ in range(8):
+        visible = entry(nodes(), label)
+        if visible is not None:
+            return visible
+        shell("input", "swipe", "350", "1270", "350", "700", "360")
+        time.sleep(.3)
+    return poll(lambda e: entry(e,label), timeout=6, stage=stage)
 
 installed = False
 fixture_written = False
@@ -98,12 +123,17 @@ try:
     # Emulator's fixture storage only; never request this control on a real device.
     shell("cmd", "appops", "set", "--user", "0", package, "MANAGE_EXTERNAL_STORAGE", "allow")
     isolate(check_only=True)
-    launched = shell("am", "start", "-W", "--user", "0", "-n", package + "/.MainActivity",
-                     "-a", "android.intent.action.VIEW", "-d", "file://" + fixture, "-t", "text/plain")
-    require("Status: ok" in launched, "Synthetic reader intent did not start")
-    poll(lambda e: progress(e) == 0 and any("TEST-LINE-0000" in n.get("text", "") for n in e))
+    launched = shell("am", "start", "-W", "--user", "0", "-n", package + "/.MainActivity")
+    require("Status: ok" in launched, "Reader activity did not start")
+    poll(lambda e: find(e, "최근"), stage="ordinary-home")
+    require(entry(nodes(), "저장소 권한 필요") is None, "Emulator fixture storage access did not apply")
+    tap(browse_to("Download", "file-browser-downloads"))
+    filename = pathlib.PurePosixPath(fixture).name
+    tap(browse_to(filename, "file-browser-fixture"))
+    poll(lambda e: (progress(e) == 0 and entry(e, filename) is not None and
+                     entry(e, "파일을 열 수 없습니다") is None), stage="scrolled-reader-first-open")
     shell("input", "keyevent", "KEYCODE_VOLUME_DOWN")
-    measured = poll(lambda e: progress(e) if progress(e) not in (None, 0) else None)
+    measured = poll(lambda e: progress(e) if progress(e) not in (None, 0) else None, stage="volume-down")
     print(f"Progress after one physical key event: {measured}%", flush=True)
     if mode == "RED":
         require(measured >= 70, "Expected original whole-document leap; inconclusive baseline")
@@ -112,9 +142,9 @@ try:
         require(0 < measured <= 20, "One reader key must not skip most of the text")
         shell("input", "keyevent", "KEYCODE_BACK")
         tap(poll(lambda e: find(e, "최근")))
-        restored = poll(lambda e: next((int(m[1]) for n in e for m in [re.match(r"^(\d+)% · .+reading-progress-synthetic-fixture\.txt$", n.get("text", ""))] if m), None))
+        restored = poll(lambda e: next((int(m[1]) for n in e for m in [re.match(r"(\d+)% · .+reading-progress-synthetic-fixture\.txt", n.get("text", ""))] if m), None))
         require(abs(restored - measured) <= 1, "Recent progress mismatches the reader")
-        tap(poll(lambda e: find(e, pathlib.PurePosixPath(fixture).name)))
+        tap(poll(lambda e: entry(e, pathlib.PurePosixPath(fixture).name), stage="recent-file"))
         poll(lambda e: abs(progress(e) - restored) <= 1 if progress(e) is not None else False)
         print("SCROLLBOX_PROGRESS_PASS: one viewport, Back, Recent, reopened checkpoint", flush=True)
 finally:
