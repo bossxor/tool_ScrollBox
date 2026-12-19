@@ -126,7 +126,9 @@ try:
     adb("install", "--user", "0", str(apk))
     installed = True
     # Emulator's fixture storage only; never request this control on a real device.
-    shell("cmd", "appops", "set", "--user", "0", package, "MANAGE_EXTERNAL_STORAGE", "allow")
+    shell("cmd", "appops", "set", "--uid", package, "MANAGE_EXTERNAL_STORAGE", "allow")
+    appop = shell("cmd", "appops", "get", "--uid", package, "MANAGE_EXTERNAL_STORAGE")
+    require("MANAGE_EXTERNAL_STORAGE: allow" in appop, "Fixture all-files app-op was not applied to the isolated UID")
     isolate(check_only=True)
     launched = shell("am", "start", "-W", "--user", "0", "-n", package + "/.MainActivity")
     require("Status: ok" in launched, "Reader activity did not start")

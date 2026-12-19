@@ -11,10 +11,20 @@ jobs:
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [RED, GREEN]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          path: fixture
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: probe
+          ref: ${{ matrix.mode == 'RED' && '9d738bab3b811a77e37eacda7a5997572970e86d' || github.sha }}
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
@@ -24,7 +34,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35'
       - name: Build only the user-facing debug app and unit tests
-        working-directory: ScrollBox
+        working-directory: probe/ScrollBox
         run: |
           test "$GITHUB_REF" = refs/heads/qa/reading-progress
           env -u GITHUB_TOKEN java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain :app:testDebugUnitTest :app:assembleDebug --no-daemon
@@ -40,4 +50,4 @@ jobs:
           target: google_apis
           profile: pixel_5
           disable-animations: true
-          script: python3 verification/reading/progress.py ScrollBox/app/build/outputs/apk/debug/app-debug.apk GREEN
+          script: python3 fixture/verification/reading/progress.py probe/ScrollBox/app/build/outputs/apk/debug/app-debug.apk ${{ matrix.mode }}
