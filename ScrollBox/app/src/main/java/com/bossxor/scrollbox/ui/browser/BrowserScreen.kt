@@ -124,6 +124,8 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
     var clipMode by remember { mutableStateOf(ClipMode.COPY) }
     var showSort by remember { mutableStateOf(false) }
     var showNew by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf(emptyList<File>()) }
+    var fileOperationBusy by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf<File?>(null) }
     var showUnzip by remember { mutableStateOf<File?>(null) }
     var unzipProgress by remember { mutableFloatStateOf(-1f) }
@@ -277,13 +279,8 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
                         clipboard = selected.map { File(it) }; clipMode = ClipMode.CUT
                         Toast.makeText(ctx, "잘라내기", Toast.LENGTH_SHORT).show()
                     }) { Text("잘라내기") }
-                    FilledTonalButton(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            selected.forEach { FileOps.delete(File(it)) }
-                            withContext(Dispatchers.Main) {
-                                selected = emptySet(); selecting = false; refresh()
-                            }
-                        }
+                    FilledTonalButton(enabled = !fileOperationBusy, onClick = {
+                        pendingDelete = selected.map(::File)
                     }) { Text("삭제") }
                     if (selected.size == 1) {
                         FilterChip(selected = false, onClick = {
@@ -296,15 +293,31 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
                     }, label = { Text("취소") })
                 }
                 if (clipboard.isNotEmpty()) {
-                    FilledTonalButton(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            clipboard.forEach { src ->
-                                if (clipMode == ClipMode.COPY) FileOps.copy(src, current)
-                                else FileOps.move(src, current)
-                            }
-                            withContext(Dispatchers.Main) {
-                                if (clipMode == ClipMode.CUT) clipboard = emptyList()
+                    FilledTonalButton(enabled = !fileOperationBusy, onClick = {
+                        val sources = clipboard
+                        val mode = clipMode
+                        val target = current
+                        fileOperationBusy = true
+                        scope.launch {
+                            try {
+                                val results = withContext(Dispatchers.IO) {
+                                    sources.associateWith { src ->
+                                        if (mode == ClipMode.CUT) FileOps.move(src, target)
+                                        else if (FileOps.copy(src, target)) MoveResult.MOVED else MoveResult.FAILED
+                                    }
+                                }
+                                val failures = results.filterValues { it == MoveResult.FAILED }.keys
+                                val partial = results.count { it.value == MoveResult.COPY_CREATED_SOURCE_NOT_REMOVED }
+                                val success = results.count { it.value == MoveResult.MOVED }
+                                if (mode == ClipMode.CUT && clipboard == sources && clipMode == mode) {
+                                    clipboard = failures.toList()
+                                }
+                                Toast.makeText(ctx, "완료 ${success}개 · 실패 ${failures.size}개" +
+                                    if (partial > 0) " · 복사됐지만 원본 일부 또는 전체 남음 ${partial}개" else "",
+                                    Toast.LENGTH_LONG).show()
                                 refresh()
+                            } finally {
+                                fileOperationBusy = false
                             }
                         }
                     }) { Text("붙여넣기") }
@@ -442,6 +455,31 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
                 }) { Text("생성") }
             },
             dismissButton = { TextButton(onClick = { showNew = false }) { Text("취소") } }
+        )
+    }
+
+    if (pendingDelete.isNotEmpty()) {
+        val files = pendingDelete
+        AlertDialog(
+            onDismissRequest = { pendingDelete = emptyList() },
+            title = { Text("${files.size}개 항목을 삭제할까요?") },
+            text = { Text("${files.first().name} 외 ${files.size - 1}개. 삭제한 항목은 되돌릴 수 없습니다.") },
+            confirmButton = { TextButton(onClick = {
+                pendingDelete = emptyList()
+                fileOperationBusy = true
+                scope.launch {
+                    try {
+                        val failed = withContext(Dispatchers.IO) { files.filterNot(FileOps::delete) }
+                        selected = failed.map { it.path }.toSet()
+                        selecting = selected.isNotEmpty()
+                        Toast.makeText(ctx, "삭제 완료 ${files.size - failed.size}개 · 실패 ${failed.size}개", Toast.LENGTH_LONG).show()
+                        refresh()
+                    } finally {
+                        fileOperationBusy = false
+                    }
+                }
+            }) { Text("삭제") } },
+            dismissButton = { TextButton(onClick = { pendingDelete = emptyList() }) { Text("취소") } },
         )
     }
 

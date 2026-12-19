@@ -21,6 +21,8 @@ data class FileItem(
     val modified: Long = file.lastModified()
 )
 
+enum class MoveResult { MOVED, COPY_CREATED_SOURCE_NOT_REMOVED, FAILED }
+
 object FileOps {
     fun defaultRoot(): File {
         val ext = Environment.getExternalStorageDirectory()
@@ -52,17 +54,24 @@ object FileOps {
     fun copy(src: File, destDir: File): Boolean {
         return try {
             val dest = uniqueName(File(destDir, src.name))
+            if (src.isDirectory && destDir.canonicalFile.toPath().startsWith(src.canonicalFile.toPath())) return false
             if (src.isDirectory) src.copyRecursively(dest, overwrite = false)
-            else src.copyTo(dest, overwrite = false)
-            true
+            else { src.copyTo(dest, overwrite = false); true }
         } catch (_: Exception) { false }
     }
 
-    fun move(src: File, destDir: File): Boolean {
+    fun move(src: File, destDir: File): MoveResult {
         return try {
+            if (src.parentFile?.canonicalFile == destDir.canonicalFile) return MoveResult.MOVED
+            if (src.isDirectory && destDir.canonicalFile.toPath().startsWith(src.canonicalFile.toPath())) return MoveResult.FAILED
             val dest = uniqueName(File(destDir, src.name))
-            src.renameTo(dest) || (copy(src, destDir).also { if (it) delete(src) })
-        } catch (_: Exception) { false }
+            when {
+                src.renameTo(dest) -> MoveResult.MOVED
+                !copy(src, destDir) -> MoveResult.FAILED
+                delete(src) -> MoveResult.MOVED
+                else -> MoveResult.COPY_CREATED_SOURCE_NOT_REMOVED
+            }
+        } catch (_: Exception) { MoveResult.FAILED }
     }
 
     fun delete(f: File): Boolean = try {
