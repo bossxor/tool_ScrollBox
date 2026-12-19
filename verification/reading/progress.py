@@ -1,0 +1,127 @@
+"""Actual offline disposable Android-emulator test for local text reading."""
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+apk = pathlib.Path(sys.argv[1])
+mode = sys.argv[2]
+package = "com.bossxor.scrollbox"
+fixture = "/sdcard/Download/reading-progress-synthetic-fixture.txt"
+
+def require(ok, why):
+    if not ok:
+        raise AssertionError(why)
+
+online = [line.split()[0] for line in subprocess.check_output(["adb", "devices"], text=True).splitlines() if line.endswith("\tdevice")]
+require(len(online) == 1 and re.fullmatch(r"emulator-\d+", online[0]), "Requires exactly one disposable emulator")
+serial = online[0]
+
+def adb(*args, check=True):
+    return subprocess.run(["adb", "-s", serial, *args], text=True, check=check,
+                          stdout=subprocess.PIPE, timeout=40).stdout.strip()
+
+def shell(*argv, check=True):
+    return adb("shell", *argv, check=check)
+
+require(mode in {"RED", "GREEN"} and apk.is_file(), "Expected mode and existing debug APK")
+require(shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.debuggable") == "1", "Non-disposable guest")
+require(not shell("pm", "path", package, check=False), "Test requires fresh install")
+require(shell("if", "test", "-e", fixture, ";", "then echo present", ";", "else echo absent", ";", "fi") == "absent",
+        "Existing fixture; refusing to replace it")
+adb("root")
+adb("wait-for-device")
+require(shell("getprop", "ro.kernel.qemu") == "1" and shell("id", "-u") == "0", "Guest-only root required")
+shell("cmd", "connectivity", "airplane-mode", "enable")
+shell("svc", "wifi", "disable")
+shell("svc", "data", "disable")
+
+def isolate(check_only=False):
+    require(shell("settings", "get", "global", "airplane_mode_on") == "1", "Guest airplane mode failed")
+    for tool in ("iptables", "ip6tables"):
+        rule = ["!", "-o", "lo", "-j", "REJECT"]
+        if not check_only:
+            shell(tool, "-w", "5", "-I", "OUTPUT", "1", *rule)
+        shell(tool, "-w", "5", "-C", "OUTPUT", *rule)
+        first = next((shlex.split(line) for line in shell(tool, "-w", "5", "-S", "OUTPUT").splitlines() if line.startswith("-A OUTPUT ")), [])
+        require(first[:len(rule) + 2] == ["-A", "OUTPUT", *rule], "Non-loopback reject not first")
+    print("Verified no guest egress (IPv4/IPv6 non-loopback reject)", flush=True)
+
+def nodes():
+    shell("uiautomator", "dump", "/data/local/tmp/scrollbox-ux.xml")
+    xml = shell("cat", "/data/local/tmp/scrollbox-ux.xml")
+    return [n for n in ET.fromstring(xml).iter("node") if n.get("package") == package]
+
+def find(entries, label):
+    return next((n for n in entries if n.get("text") == label or n.get("content-desc") == label), None)
+
+def poll(fun, timeout=35):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            value = fun(nodes())
+            if value is not None and value is not False:
+                return value
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(.2)
+    raise AssertionError("Expected reading UI not reached")
+
+def tap(node):
+    x1,y1,x2,y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+    require(x2 > x1 and y2 > y1, "Target offscreen")
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+
+def progress(entries):
+    return next((int(n.get("text")[:-1]) for n in entries if re.fullmatch(r"\d+%", n.get("text", ""))), None)
+
+installed = False
+fixture_written = False
+isolate()
+try:
+    shell("wm", "size", "720x1560")
+    shell("wm", "density", "360")
+    shell("settings", "put", "system", "font_scale", "1.4")
+    shell("cmd", "window", "user-rotation", "lock", "0")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "fixture.txt"
+        path.write_text("\n".join(f"TEST-LINE-{i:04d}  Synthetic offline text marker" for i in range(400)), encoding="utf-8")
+        adb("push", str(path), fixture)
+    fixture_written = True
+    adb("install", "--user", "0", str(apk))
+    installed = True
+    # Emulator's fixture storage only; never request this control on a real device.
+    shell("cmd", "appops", "set", "--user", "0", package, "MANAGE_EXTERNAL_STORAGE", "allow")
+    isolate(check_only=True)
+    launched = shell("am", "start", "-W", "--user", "0", "-n", package + "/.MainActivity",
+                     "-a", "android.intent.action.VIEW", "-d", "file://" + fixture, "-t", "text/plain")
+    require("Status: ok" in launched, "Synthetic reader intent did not start")
+    poll(lambda e: progress(e) == 0 and any("TEST-LINE-0000" in n.get("text", "") for n in e))
+    shell("input", "keyevent", "KEYCODE_VOLUME_DOWN")
+    measured = poll(lambda e: progress(e) if progress(e) not in (None, 0) else None)
+    print(f"Progress after one physical key event: {measured}%", flush=True)
+    if mode == "RED":
+        require(measured >= 70, "Expected original whole-document leap; inconclusive baseline")
+        print("SCROLLBOX_EXPECTED_BASELINE_RED: a single key skips near end", flush=True)
+    else:
+        require(0 < measured <= 20, "One reader key must not skip most of the text")
+        shell("input", "keyevent", "KEYCODE_BACK")
+        tap(poll(lambda e: find(e, "최근")))
+        restored = poll(lambda e: next((int(m[1]) for n in e for m in [re.match(r"^(\d+)% · .+reading-progress-synthetic-fixture\.txt$", n.get("text", ""))] if m), None))
+        require(abs(restored - measured) <= 1, "Recent progress mismatches the reader")
+        tap(poll(lambda e: find(e, pathlib.PurePosixPath(fixture).name)))
+        poll(lambda e: abs(progress(e) - restored) <= 1 if progress(e) is not None else False)
+        print("SCROLLBOX_PROGRESS_PASS: one viewport, Back, Recent, reopened checkpoint", flush=True)
+finally:
+    try:
+        isolate(check_only=True)
+    finally:
+        if installed:
+            adb("uninstall", package)
+        if fixture_written:
+            shell("rm", "-f", fixture)
