@@ -40,4 +40,4 @@ jobs:
           target: google_apis
           profile: pixel_5
           disable-animations: true
-          script: python3 verification/reading/progress.py ScrollBox/app/build/outputs/apk/debug/app-debug.apk RED
+          script: python3 verification/reading/progress.py ScrollBox/app/build/outputs/apk/debug/app-debug.apk GREEN

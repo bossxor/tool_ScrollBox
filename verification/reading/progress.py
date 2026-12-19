@@ -8,11 +8,13 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 
 apk = pathlib.Path(sys.argv[1])
 mode = sys.argv[2]
 package = "com.bossxor.scrollbox"
 fixture = "/sdcard/Download/reading-progress-synthetic-fixture.txt"
+book = "/sdcard/Download/reader-open-synthetic-book.epub"
 
 def require(ok, why):
     if not ok:
@@ -34,6 +36,8 @@ require(shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.debug
 require(not shell("pm", "path", package, check=False), "Test requires fresh install")
 require(shell("if", "test", "-e", fixture, ";", "then echo present", ";", "else echo absent", ";", "fi") == "absent",
         "Existing fixture; refusing to replace it")
+require(shell("if", "test", "-e", book, ";", "then echo present", ";", "else echo absent", ";", "fi") == "absent",
+        "Existing book fixture; refusing to replace it")
 adb("root")
 adb("wait-for-device")
 require(shell("getprop", "ro.kernel.qemu") == "1" and shell("id", "-u") == "0", "Guest-only root required")
@@ -107,6 +111,7 @@ def browse_to(label, stage):
 
 installed = False
 fixture_written = False
+book_written = False
 isolate()
 try:
     shell("wm", "size", "720x1560")
@@ -147,6 +152,34 @@ try:
         tap(poll(lambda e: entry(e, pathlib.PurePosixPath(fixture).name), stage="recent-file"))
         poll(lambda e: abs(progress(e) - restored) <= 1 if progress(e) is not None else False)
         print("SCROLLBOX_PROGRESS_PASS: one viewport, Back, Recent, reopened checkpoint", flush=True)
+        shell("input", "keyevent", "KEYCODE_BACK")
+        tap(poll(lambda e: find(e,"파일"), stage="back-to-file-browser"))
+        # Standalone file failure and repair, without any archive credential or network.
+        with tempfile.TemporaryDirectory() as tmp:
+            generated = pathlib.Path(tmp) / "book.epub"
+            marker = "SCROLLBOX-SYNTHETIC-PAGE-RECOVERED"
+            with zipfile.ZipFile(generated, "w") as archive:
+                archive.writestr("chapter.xhtml", f"<p>{marker}</p>" * 3)
+            good = generated.read_bytes()
+            generated.write_bytes(good[:53])
+            adb("push", str(generated), book)
+            book_written = True
+            # The browser already has the Downloads folder, or resets to root on Back.
+            browser = nodes()
+            if entry(browser,"/storage/emulated/0/Download") is None:
+                tap(browse_to("Download", "return-to-downloads"))
+            book_name = pathlib.PurePosixPath(book).name
+            # Refresh normal file listing after the external fixture appears.
+            tap(poll(lambda e: find(e,"상위"), stage="reader-parent-folder"))
+            tap(browse_to("Download", "refresh-the-download-list"))
+            tap(browse_to(book_name, "open-incomplete-ebook"))
+            poll(lambda e: find(e,"파일을 열 수 없어요"), stage="ebook-error")
+            require(find(nodes(),"뒤로 가기") is not None, "Reader error needs an explicit Back")
+            generated.write_bytes(good)
+            adb("push", str(generated), book)
+            tap(poll(lambda e: find(e,"다시 열기"), stage="ebook-retry"))
+            poll(lambda e: entry(e,marker), stage="ebook-repaired")
+        print("SCROLLBOX_IO_PASS: ordinary incomplete ebook offers Back and repaired file reopens", flush=True)
 finally:
     try:
         isolate(check_only=True)
@@ -155,3 +188,5 @@ finally:
             adb("uninstall", package)
         if fixture_written:
             shell("rm", "-f", fixture)
+        if book_written:
+            shell("rm", "-f", book)

@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import androidx.room.withTransaction
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.nio.charset.Charset
 import java.util.zip.ZipInputStream
 
@@ -154,8 +156,8 @@ object TextLoader {
         return String(bytes, cs)
     }
 
-    fun loadUri(ctx: Context, uri: Uri, encoding: String = "auto"): String {
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return ""
+    fun loadUri(ctx: Context, uri: Uri, encoding: String = "auto"): String? {
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
         val cs = when (encoding.lowercase()) {
             "utf-8", "utf8" -> Charsets.UTF_8
             "euc-kr", "euckr" -> Charset.forName("EUC-KR")
@@ -167,11 +169,13 @@ object TextLoader {
     /** Basic EPUB: concatenate xhtml/html text from zip, strip tags. */
     fun loadEpub(file: File): String {
         val sb = StringBuilder()
+        var hasReadableChapter = false
         ZipInputStream(FileInputStream(file)).use { zis ->
             var e = zis.nextEntry
             while (e != null) {
                 val n = e.name.lowercase()
                 if (!e.isDirectory && (n.endsWith(".xhtml") || n.endsWith(".html") || n.endsWith(".htm"))) {
+                    hasReadableChapter = true
                     val raw = zis.readBytes().toString(Charsets.UTF_8)
                     sb.append(raw.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim())
                     sb.append("\n\n")
@@ -180,6 +184,7 @@ object TextLoader {
                 e = zis.nextEntry
             }
         }
+        if (!hasReadableChapter) throw IOException("No supported EPUB chapters")
         return sb.toString()
     }
 }
@@ -227,8 +232,8 @@ object Backup {
         val bookmarks = db.bookmarks().all()
         val favorites = db.favorites().all()
         val highlights = db.highlights().all()
-        // minimal JSON without gson
-        fun esc(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
+        // Standard JSON escaping for control characters in paths, labels and notes.
+        fun esc(s: String) = BackupPayload.quote(s).let { it.substring(1, it.length - 1) }
         val sb = StringBuilder()
         sb.append("{\"settings\":{")
         sb.append(settings.entries.joinToString(",") { (k, v) ->
@@ -262,66 +267,20 @@ object Backup {
     }
 
     suspend fun importSuspend(db: AppDatabase, prefs: Prefs, json: String) {
-        // ponytail: naive parse via org.json
-        val root = org.json.JSONObject(json)
-        if (root.has("settings")) {
-            val s = root.getJSONObject("settings")
-            val map = mutableMapOf<String, Any?>()
-            s.keys().forEach { k -> map[k] = s.get(k) }
-            prefs.restore(map)
-        }
-        if (root.has("progress")) {
-            val arr = root.getJSONArray("progress")
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                db.progress().upsert(
-                    ReadingProgress(
-                        path = o.getString("path"),
-                        offset = o.optInt("offset"),
-                        pageMode = o.optString("pageMode", "scroll"),
-                        encoding = o.optString("encoding", "auto"),
-                        lastOpened = o.optLong("lastOpened", System.currentTimeMillis()),
-                        percent = o.optDouble("percent", 0.0).toFloat()
-                    )
-                )
+        val backup = BackupPayload.parse(json)
+        db.withTransaction {
+            backup.progress.forEach { db.progress().upsert(it) }
+            if (backup.bookmarks.isNotEmpty()) {
+                val added = backup.missingBookmarks(db.bookmarks().all())
+                if (added.isNotEmpty()) db.bookmarks().insertAll(added)
+            }
+            backup.favorites.forEach { db.favorites().upsert(it) }
+            if (backup.highlights.isNotEmpty()) {
+                val added = backup.missingHighlights(db.highlights().all())
+                if (added.isNotEmpty()) db.highlights().insertAll(added)
             }
         }
-        if (root.has("bookmarks")) {
-            val arr = root.getJSONArray("bookmarks")
-            val list = (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Bookmark(
-                    path = o.getString("path"),
-                    offset = o.optInt("offset"),
-                    label = o.optString("label"),
-                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
-                )
-            }
-            db.bookmarks().insertAll(list)
-        }
-        if (root.has("favorites")) {
-            val arr = root.getJSONArray("favorites")
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                db.favorites().upsert(
-                    Favorite(o.getString("path"), o.optString("name"), o.optLong("addedAt", System.currentTimeMillis()))
-                )
-            }
-        }
-        if (root.has("highlights")) {
-            val arr = root.getJSONArray("highlights")
-            val list = (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Highlight(
-                    path = o.getString("path"),
-                    start = o.optInt("start"),
-                    end = o.optInt("end"),
-                    color = o.optLong("color", 0xFFFFFF00),
-                    memo = o.optString("memo"),
-                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
-                )
-            }
-            db.highlights().insertAll(list)
-        }
+        // Preferences live separately from Room. Apply only after the DB commits.
+        backup.settings?.let { prefs.restore(it) }
     }
 }

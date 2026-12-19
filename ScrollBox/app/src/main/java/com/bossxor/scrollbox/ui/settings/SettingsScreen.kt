@@ -19,12 +19,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.bossxor.scrollbox.ScrollBoxApp
 import com.bossxor.scrollbox.data.Backup
+import com.bossxor.scrollbox.data.writeBackupFile
 import com.bossxor.scrollbox.data.Prefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,11 +56,17 @@ fun SettingsScreen(onBack: () -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val json = Backup.exportSuspend(app.db, app.prefs)
-            withContext(Dispatchers.IO) {
-                ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+            try {
+                val json = Backup.exportSuspend(app.db, app.prefs)
+                withContext(Dispatchers.IO) {
+                    writeBackupFile(ctx.contentResolver.openOutputStream(uri), json)
+                }
+                Toast.makeText(ctx, "백업 완료", Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "백업 파일에 저장하지 못했어요. 저장 위치를 확인해 주세요.", Toast.LENGTH_LONG).show()
             }
-            Toast.makeText(ctx, "백업 완료", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -69,14 +75,18 @@ fun SettingsScreen(onBack: () -> Unit) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val json = withContext(Dispatchers.IO) {
-                ctx.contentResolver.openInputStream(uri)?.use { ins ->
-                    BufferedReader(InputStreamReader(ins)).readText()
-                } ?: ""
-            }
-            if (json.isNotBlank()) {
+            try {
+                val json = withContext(Dispatchers.IO) {
+                    checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader(Charsets.UTF_8).use {
+                        it.readText()
+                    }
+                }
                 Backup.importSuspend(app.db, app.prefs, json)
                 Toast.makeText(ctx, "복원 완료", Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                Toast.makeText(ctx, "복원을 완료하지 못했어요. 백업 파일을 확인해 주세요.", Toast.LENGTH_LONG).show()
             }
         }
     }
