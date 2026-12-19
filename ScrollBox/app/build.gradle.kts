@@ -69,4 +69,5 @@ dependencies {
     implementation("net.lingala.zip4j:zip4j:2.11.5")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -1,0 +1,36 @@
+name: ScrollBox Compose rename verification
+
+on:
+  push:
+    branches:
+      - qa/scrollbox-rename
+
+permissions:
+  contents: read
+
+jobs:
+  compose-compile-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '8.7'
+          cache-disabled: true
+      - name: Install Android API 35 for the separate Compose project
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0"'
+      - name: Compile Compose debug and run app local tests without packaging
+        working-directory: ScrollBox
+        shell: bash
+        run: |
+          grep -Eq 'minSdk[[:space:]]*=[[:space:]]*26' app/build.gradle.kts
+          gradle --version
+          gradle --no-daemon --console=plain :app:compileDebugKotlin :app:testDebugUnitTest
