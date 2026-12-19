@@ -35,6 +35,7 @@ import com.bossxor.scrollbox.MainActivity
 import com.bossxor.scrollbox.ScrollBoxApp
 import com.bossxor.scrollbox.data.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -72,6 +73,9 @@ fun ViewerScreen(
 
     var text by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
+    var openFailed by remember { mutableStateOf(false) }
+    var openAttempt by remember { mutableIntStateOf(0) }
+    var encodingBusy by remember { mutableStateOf(false) }
     var encoding by remember { mutableStateOf("auto") }
     var pageMode by remember { mutableStateOf("scroll") }
     var fontSize by remember { mutableFloatStateOf(18f) }
@@ -98,6 +102,9 @@ fun ViewerScreen(
     val highlights by remember { mutableStateOf(mutableStateListOf<Highlight>()) }
     val scrollState = rememberScrollState()
     var resumeOffset by remember { mutableIntStateOf(0) }
+    var readerReady by remember { mutableStateOf(false) }
+    var leavingReader by remember { mutableStateOf(false) }
+    var leaveWithoutCheckpoint by remember { mutableStateOf<(() -> Unit)?>(null) }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
     var jumpPage by remember { mutableStateOf("") }
@@ -116,7 +123,19 @@ fun ViewerScreen(
         }
     }
 
-    LaunchedEffect(path) {
+    suspend fun readDocument(enc: String): String? = withContext(Dispatchers.IO) {
+        when {
+            isContent -> TextLoader.loadUri(ctx, android.net.Uri.parse(path.removePrefix("content:")), enc)
+            isEpub && file != null -> TextLoader.loadEpub(file)
+            file != null && file.isFile -> TextLoader.load(file, enc)
+            else -> null
+        }
+    }
+
+    LaunchedEffect(path, openAttempt) {
+        loading = true
+        openFailed = false
+        readerReady = false
         fontSize = app.prefs.get(Prefs.Keys.FONT_SIZE, 18f)
         lineSpacing = app.prefs.get(Prefs.Keys.LINE_SPACING, 1.4f)
         margin = app.prefs.get(Prefs.Keys.MARGIN, 16f)
@@ -137,14 +156,13 @@ fun ViewerScreen(
             encoding = prog.encoding
             pageMode = prog.pageMode.ifBlank { pageMode }
         }
-        text = withContext(Dispatchers.IO) {
-            when {
-                isContent -> TextLoader.loadUri(ctx, android.net.Uri.parse(path.removePrefix("content:")), encoding)
-                isEpub && file != null -> TextLoader.loadEpub(file)
-                file != null && file.exists() -> TextLoader.load(file, encoding)
-                else -> "파일을 열 수 없습니다: $path"
-            }
+        val opened = openReaderText(encoding) { readDocument(encoding) }
+        if (opened == null) {
+            openFailed = true
+            loading = false
+            return@LaunchedEffect
         }
+        text = opened.text
         if (!isContent) {
             bookmarks = app.db.bookmarks().forPath(path)
             highlights.clear()
@@ -160,42 +178,77 @@ fun ViewerScreen(
         }
     }
 
-    LaunchedEffect(text, resumeOffset, loading) {
-        if (!loading && resumeOffset > 0 && pageMode == "scroll") {
-            scrollState.scrollTo(resumeOffset.coerceIn(0, scrollState.maxValue.coerceAtLeast(0)))
+    LaunchedEffect(path, loading, openFailed) {
+        if (loading || openFailed) return@LaunchedEffect
+        if (text.isNotEmpty() && pageMode == "scroll") {
+            // Compose only knows the scroll range after the text viewport is measured.
+            snapshotFlow { scrollState.viewportSize }.first { it > 0 }
+            scrollState.scrollTo(resumeOffset.coerceIn(0, scrollState.maxValue))
         }
-    }
-
-    fun saveProgress() {
-        if (isContent || file == null) return
-        scope.launch {
-            val off = when (pageMode) {
-                "scroll" -> scrollState.value
-                else -> resumeOffset
-            }
-            val pct = if (text.isEmpty()) 0f else (off.toFloat() / text.length.coerceAtLeast(1)).coerceIn(0f, 1f)
-            app.db.progress().upsert(
-                ReadingProgress(path, off, pageMode, encoding, System.currentTimeMillis(), pct)
-            )
-        }
-    }
-
-    BackHandler {
-        saveProgress()
-        onBack()
+        readerReady = true
     }
 
     fun pageCount() = ((text.length + charsPerPage - 1) / charsPerPage).coerceAtLeast(1)
+
+    fun readingFraction(): Float =
+        if (text.isEmpty() || !readerReady) 0f
+        else if (pageMode == "scroll") ScrollReadingPosition.fraction(scrollState.value, scrollState.maxValue)
+        else ((resumeOffset / charsPerPage).coerceIn(0, pageCount() - 1) + 1).toFloat() / pageCount()
+
+    fun leaveReader(leave: () -> Unit) {
+        if (leavingReader || leaveWithoutCheckpoint != null) return
+        if (!readerReady || isContent || file?.isFile != true) {
+            leave()
+            return
+        }
+        leavingReader = true
+        val offset = if (pageMode == "scroll") scrollState.value else resumeOffset
+        val checkpoint = ReadingProgress(path, offset, pageMode, encoding, percent = readingFraction())
+        scope.launch {
+            try {
+                leaveAfterReadingCheckpoint(
+                    persist = { app.db.progress().upsert(checkpoint) },
+                    leave = leave,
+                    onSaveFailure = { leaveWithoutCheckpoint = leave },
+                )
+            } finally {
+                leavingReader = false
+            }
+        }
+    }
+
+    BackHandler { leaveReader(onBack) }
+
+    leaveWithoutCheckpoint?.let { leave ->
+        AlertDialog(
+            onDismissRequest = { leaveWithoutCheckpoint = null },
+            title = { Text("읽던 위치를 저장하지 못했어요") },
+            text = { Text("화면에 남아 다시 시도하거나, 위치를 저장하지 않고 나갈 수 있어요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    leaveWithoutCheckpoint = null
+                    leave()
+                }) { Text("저장하지 않고 이동") }
+            },
+            dismissButton = {
+                TextButton(onClick = { leaveWithoutCheckpoint = null }) { Text("계속 읽기") }
+            },
+        )
+    }
+
     fun pageText(i: Int): String {
         val start = i * charsPerPage
         return text.substring(start, minOf(start + charsPerPage, text.length))
     }
 
     fun goPage(delta: Int) {
+        if (!readerReady || leavingReader) return
         when (pageMode) {
             "scroll" -> scope.launch {
-                val step = (scrollState.maxValue * 0.9f).toInt().coerceAtLeast(200)
-                scrollState.animateScrollTo((scrollState.value + delta * step).coerceIn(0, scrollState.maxValue))
+                val target = ScrollReadingPosition.pageTarget(
+                    scrollState.value, scrollState.maxValue, scrollState.viewportSize, delta
+                )
+                scrollState.animateScrollTo(target)
             }
             else -> {
                 val cur = (resumeOffset / charsPerPage).coerceIn(0, pageCount() - 1)
@@ -206,7 +259,7 @@ fun ViewerScreen(
     }
 
     registerVolume { up ->
-        if (!volumeKeys) return@registerVolume false
+        if (!volumeKeys || !readerReady) return@registerVolume false
         goPage(if (up) -1 else 1)
         true
     }
@@ -239,6 +292,24 @@ fun ViewerScreen(
     Box(Modifier.fillMaxSize().background(Color(bg))) {
         if (loading) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))
+        } else if (openFailed) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("파일을 열 수 없어요", color = Color(fg), style = MaterialTheme.typography.titleMedium)
+                Text("파일 위치와 접근 권한을 확인한 뒤 다시 시도해 주세요.", color = Color(fg))
+                Button(onClick = {
+                    if (!loading) {
+                        loading = true
+                        openAttempt += 1
+                    }
+                }) { Text("다시 열기") }
+                TextButton(onClick = { leaveReader(onBack) }) { Text("뒤로 가기") }
+            }
+        } else if (text.isEmpty()) {
+            Text("빈 문서입니다", modifier = Modifier.align(Alignment.Center), color = Color(fg))
         } else {
             val contentMod = Modifier
                 .fillMaxSize()
@@ -307,13 +378,7 @@ fun ViewerScreen(
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = brightness.coerceIn(0f, 0.85f))))
         }
 
-        val pct = when (pageMode) {
-            "scroll" -> if (scrollState.maxValue == 0) 0 else (scrollState.value * 100 / scrollState.maxValue)
-            else -> {
-                val p = (resumeOffset / charsPerPage).coerceAtLeast(0)
-                ((p + 1) * 100 / pageCount())
-            }
-        }
+        val pct = (readingFraction() * 100).toInt()
 
         if (showUi) {
             TopAppBar(
@@ -325,14 +390,18 @@ fun ViewerScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = { saveProgress(); onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    IconButton(onClick = { leaveReader(onBack) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로")
                     }
                 },
                 actions = {
                     Text("$pct%", style = MaterialTheme.typography.labelMedium)
-                    IconButton(onClick = { showSearch = !showSearch }) { Icon(Icons.Default.Search, null) }
-                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Default.MoreVert, null) }
+                    IconButton(enabled = readerReady, onClick = { showSearch = !showSearch }) {
+                        Icon(Icons.Default.Search, "본문 검색")
+                    }
+                    IconButton(enabled = readerReady, onClick = { showMenu = true }) {
+                        Icon(Icons.Default.MoreVert, "뷰어 설정")
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -454,22 +523,29 @@ fun ViewerScreen(
             HorizontalDivider()
             Text("인코딩", Modifier.padding(horizontal = 12.dp))
             listOf("auto", "utf-8", "euc-kr").forEach { enc ->
-                DropdownMenuItem(text = { Text(enc + if (encoding == enc) " ✓" else "") }, onClick = {
-                    encoding = enc
-                    showMenu = false
-                    scope.launch {
-                        loading = true
-                        text = withContext(Dispatchers.IO) {
-                            when {
-                                isContent -> TextLoader.loadUri(ctx, android.net.Uri.parse(path.removePrefix("content:")), enc)
-                                isEpub && file != null -> TextLoader.loadEpub(file)
-                                file != null -> TextLoader.load(file, enc)
-                                else -> text
+                DropdownMenuItem(
+                    text = { Text(enc + if (encoding == enc) " ✓" else "") },
+                    enabled = !encodingBusy,
+                    onClick = {
+                        showMenu = false
+                        if (encodingBusy || encoding == enc) return@DropdownMenuItem
+                        encodingBusy = true
+                        val previous = ReaderTextDocument(text, encoding)
+                        scope.launch {
+                            try {
+                                val reopened = previous.reopenWith(enc) { readDocument(enc) }
+                                if (reopened === previous) {
+                                    Toast.makeText(ctx, "다시 읽지 못했어요. 읽던 내용은 그대로 두었어요.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    text = reopened.text
+                                    encoding = reopened.encoding
+                                }
+                            } finally {
+                                encodingBusy = false
                             }
                         }
-                        loading = false
-                    }
-                })
+                    },
+                )
             }
             HorizontalDivider()
             DropdownMenuItem(text = { Text("글자 크기 +") }, onClick = {
@@ -546,11 +622,11 @@ fun ViewerScreen(
                 val idx = sibs.indexOfFirst { it.absolutePath == path }
                 DropdownMenuItem(text = { Text("이전 파일") }, onClick = {
                     showMenu = false
-                    if (idx > 0) { saveProgress(); onOpenPath(sibs[idx - 1].absolutePath) }
+                    if (idx > 0) leaveReader { onOpenPath(sibs[idx - 1].absolutePath) }
                 })
                 DropdownMenuItem(text = { Text("다음 파일") }, onClick = {
                     showMenu = false
-                    if (idx in 0 until sibs.lastIndex) { saveProgress(); onOpenPath(sibs[idx + 1].absolutePath) }
+                    if (idx in 0 until sibs.lastIndex) leaveReader { onOpenPath(sibs[idx + 1].absolutePath) }
                 })
             }
         }
