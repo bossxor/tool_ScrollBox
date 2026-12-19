@@ -78,10 +78,14 @@ object FileOps {
         if (f.isDirectory) f.deleteRecursively() else f.delete()
     } catch (_: Exception) { false }
 
-    fun rename(f: File, newName: String): File? {
-        val dest = File(f.parentFile, newName)
-        return if (f.renameTo(dest)) dest else null
-    }
+    fun rename(f: File, newName: String): File? =
+        when (renameWithResult(f, newName)) {
+            RenameResult.RENAMED -> File(f.parentFile, newName)
+            RenameResult.UNCHANGED -> f
+            else -> null
+        }
+
+    internal fun renameWithResult(f: File, newName: String): RenameResult = SafeRename.rename(f, newName)
 
     fun createFolder(parent: File, name: String): File? {
         val d = File(parent, name)

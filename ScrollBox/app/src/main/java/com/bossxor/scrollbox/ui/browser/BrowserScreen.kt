@@ -130,6 +130,8 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
     var showUnzip by remember { mutableStateOf<File?>(null) }
     var unzipProgress by remember { mutableFloatStateOf(-1f) }
     var renameText by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var renameBusy by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newIsFolder by remember { mutableStateOf(true) }
     var storageOk by remember { mutableStateOf(hasStorage(ctx)) }
@@ -285,7 +287,7 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
                     if (selected.size == 1) {
                         FilterChip(selected = false, onClick = {
                             val f = File(selected.first())
-                            showRename = f; renameText = f.name
+                            showRename = f; renameText = f.name; renameError = null
                         }, label = { Text("이름변경") })
                     }
                     FilterChip(selected = false, onClick = {
@@ -485,16 +487,46 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
 
     showRename?.let { f ->
         AlertDialog(
-            onDismissRequest = { showRename = null },
+            onDismissRequest = { if (!renameBusy) showRename = null },
             title = { Text("이름 변경") },
-            text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    FileOps.rename(f, renameText)
-                    showRename = null; selecting = false; selected = emptySet(); refresh()
-                }) { Text("확인") }
+            text = {
+                OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = renameText,
+                    onValueChange = { renameText = it; renameError = null },
+                    label = { Text("새 이름") },
+                    singleLine = true,
+                    enabled = !renameBusy,
+                    isError = renameError != null,
+                    supportingText = if (renameError != null) { { Text(renameError.orEmpty()) } } else null,
+                )
             },
-            dismissButton = { TextButton(onClick = { showRename = null }) { Text("취소") } }
+            confirmButton = {
+                TextButton(enabled = !renameBusy, onClick = {
+                    val proposedName = renameText
+                    renameBusy = true
+                    renameError = null
+                    scope.launch {
+                        try {
+                            when (withContext(Dispatchers.IO) { FileOps.renameWithResult(f, proposedName) }) {
+                                RenameResult.RENAMED -> {
+                                    showRename = null
+                                    selecting = false
+                                    selected = emptySet()
+                                    refresh()
+                                }
+                                RenameResult.UNCHANGED -> renameError = "이미 같은 이름입니다."
+                                RenameResult.INVALID_NAME -> renameError = "경로 기호 없이 파일 또는 폴더 이름을 입력하세요."
+                                RenameResult.TARGET_EXISTS -> renameError = "같은 이름이 이미 있습니다. 기존 항목은 변경하지 않았습니다."
+                                RenameResult.FAILED -> renameError = "이름을 바꾸지 못했습니다. 파일이 있는지와 접근 권한을 확인하세요."
+                            }
+                        } finally {
+                            renameBusy = false
+                        }
+                    }
+                }) { Text(if (renameBusy) "변경 중…" else "확인") }
+            },
+            dismissButton = { TextButton(enabled = !renameBusy, onClick = { showRename = null }) { Text("취소") } },
         )
     }
 
