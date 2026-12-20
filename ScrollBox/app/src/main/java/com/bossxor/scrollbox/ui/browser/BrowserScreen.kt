@@ -434,6 +434,7 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
     }
 
     if (showNew) {
+        var createError by remember(newName, newIsFolder) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showNew = false },
             title = { Text(if (newIsFolder) "새 폴더" else "새 텍스트") },
@@ -444,15 +445,18 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         FilterChip(selected = !newIsFolder, onClick = { newIsFolder = false }, label = { Text("txt") })
                     }
-                    OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true)
+                    OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true,
+                        label = { Text("이름") }, isError = createError != null)
+                    createError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (newName.isNotBlank()) {
-                        if (newIsFolder) FileOps.createFolder(current, newName)
-                        else FileOps.createEmptyTxt(current, newName)
-                        refresh(); showNew = false
+                TextButton(enabled = newName.isNotBlank(), onClick = {
+                    when (CreateItem.create(current, newName, newIsFolder)) {
+                        CreateResult.CREATED -> { refresh(); showNew = false }
+                        CreateResult.EXISTS -> createError = "같은 이름의 파일이나 폴더가 있습니다."
+                        CreateResult.INVALID_NAME -> createError = "경로가 아닌 파일이나 폴더 이름을 입력하세요."
+                        CreateResult.FAILED -> createError = "생성하지 못했습니다. 폴더와 쓰기 권한을 확인하세요."
                     }
                 }) { Text("생성") }
             },

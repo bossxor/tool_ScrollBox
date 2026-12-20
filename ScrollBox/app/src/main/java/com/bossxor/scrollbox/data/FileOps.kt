@@ -89,17 +89,6 @@ object FileOps {
 
     internal fun renameWithResult(f: File, newName: String): RenameResult = SafeRename.rename(f, newName)
 
-    fun createFolder(parent: File, name: String): File? {
-        val d = File(parent, name)
-        return if (d.mkdirs() || d.exists()) d else null
-    }
-
-    fun createEmptyTxt(parent: File, name: String): File? {
-        val n = if (name.endsWith(".txt", true)) name else "$name.txt"
-        val f = uniqueName(File(parent, n))
-        return try { f.writeText(""); f } catch (_: Exception) { null }
-    }
-
     private fun uniqueName(f: File): File {
         if (!f.exists()) return f
         val base = f.nameWithoutExtension

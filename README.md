@@ -15,15 +15,14 @@
 
 ## 다운로드
 
-- 작업 로그: [bossxor.netlify.app](https://bossxor.netlify.app/)
-- APK: [`ScrollBox.apk`](https://github.com/bossxor/tool_ScrollBox/raw/main/releases/ScrollBox.apk) (v1.0.14)
+위 버전 표는 저장소에 포함된 **레거시 APK**를 설명합니다.
 
-```bash
-adb install -r releases/ScrollBox.apk
-# 서명 충돌 시
-adb uninstall com.bossxor.scrollbox
-adb install releases/ScrollBox.apk
-```
+- [저장소 APK](releases/ScrollBox.apk): 문서상 레거시 v1.0.14.
+- [GitHub Release v1.0.10](https://github.com/bossxor/tool_ScrollBox/releases/tag/v1.0.10): 별도로 게시된 배포 파일입니다.
+- [Compose 소스](ScrollBox/): 위 두 APK와 별도로 검토하는 프로젝트입니다. 소스 수정은 기존 배포 파일을 갱신하지 않습니다.
+- 작업 로그: [bossxor.netlify.app](https://bossxor.netlify.app/)
+
+기존 앱의 업데이트가 거부되면 삭제부터 하지 마세요. 버전과 서명이 맞는 배포본인지 먼저 확인하세요.
 
 ## 주요 기능
 
