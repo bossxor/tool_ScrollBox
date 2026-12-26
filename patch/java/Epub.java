@@ -23,9 +23,10 @@ import java.util.zip.ZipFile;
 public final class Epub {
     private Epub() {}
 
-    // shortcut: text only (no styling; images open in a separate viewer), 8 MB per chapter and 12M chars per book; needs a real renderer beyond that
+    // shortcut: text only (no styling except the body font; images open in a separate viewer), 8 MB per chapter and 12M chars per book; needs a real renderer beyond that
     private static final int MAX_ENTRY = 8 * 1024 * 1024;
     private static final int MAX_TEXT = 12 * 1024 * 1024;
+    private static final long MAX_FONT = 64L * 1024 * 1024;
 
     /** The epub the viewer is showing, or null. */
     static volatile String current;
@@ -33,15 +34,17 @@ public final class Epub {
     /** Converted book: toc and images are "character offset TAB value" lines. */
     static final class Book {
         String text;
+        /** Zip entry of the font the book's CSS sets for body text, or null. */
+        String font;
         final StringBuilder toc = new StringBuilder();
         final StringBuilder images = new StringBuilder();
     }
 
     static File cacheFile(Context c, String path, String ext) {
         File src = new File(path);
-        // bump "v2" whenever the converted text or sidecar format changes
+        // bump "v3" whenever the converted text or sidecar format changes
         return new File(new File(c.getCacheDir(), "epub"),
-                Integer.toHexString(path.hashCode()) + "-" + src.lastModified() + "-" + src.length() + "-v2" + ext);
+                Integer.toHexString(path.hashCode()) + "-" + src.lastModified() + "-" + src.length() + "-v3" + ext);
     }
 
     public static boolean is(String path) {
@@ -67,6 +70,7 @@ public final class Epub {
                 text = book.text;
                 save(cacheFile(c, path, ".toc"), book.toc);
                 save(cacheFile(c, path, ".img"), book.images);
+                if (book.font != null) copy(src, book.font, cacheFile(c, path, ".font"));
             } catch (Exception e) {
                 text = "EPUB 파일을 열 수 없습니다.\n" + e.getMessage();
                 ok = false;
@@ -94,6 +98,59 @@ public final class Epub {
             tmp.delete();
             return path;
         }
+    }
+
+    private static void copy(File epub, String entry, File to) throws IOException {
+        ZipFile zip = new ZipFile(epub);
+        try {
+            InputStream in = zip.getInputStream(zip.getEntry(entry));
+            FileOutputStream out = new FileOutputStream(to);
+            try {
+                byte[] buf = new byte[65536];
+                long total = 0;
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    total += n;
+                    if (total > MAX_FONT) throw new IOException("글꼴이 너무 큽니다.");
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                out.close();
+                in.close();
+            }
+        } finally {
+            zip.close();
+        }
+    }
+
+    private static String fontFile = "";
+    private static android.graphics.Typeface typeface;
+
+    /** Called before the viewer measures glyphs. Some books only read correctly in their own font. */
+    public static void applyFont(android.graphics.Paint paint) {
+        String path = current;
+        Context c = SbUx.appCtx();
+        if (path == null || c == null) return;
+        File f = cacheFile(c, path, ".font");
+        if (!f.isFile()) return;
+        try {
+            if (!f.getPath().equals(fontFile)) {
+                typeface = android.graphics.Typeface.createFromFile(f);
+                fontFile = f.getPath();
+            }
+            paint.setTypeface(typeface);
+        } catch (RuntimeException e) {
+            android.util.Log.e("ScrollBox", "epub font", e);
+        }
+    }
+
+    /**
+     * The viewer measures and wraps one UTF-16 unit at a time. Giving a surrogate pair's whole width to
+     * its first half and none to the second keeps a line break from ever landing inside a character.
+     */
+    public static void pairWidths(float[] widths) {
+        float full = widths[0xD55C];
+        java.util.Arrays.fill(widths, 0xD800, 0xDC00, full);
+        java.util.Arrays.fill(widths, 0xDC00, 0xE000, 0f);
     }
 
     private static void save(File f, CharSequence s) throws IOException {
@@ -168,6 +225,7 @@ public final class Epub {
 
             // turn the markers into "[삽화 N]" lines and record where everything ended up
             Book result = new Book();
+            result.font = bodyFont(zip, base, items.values());
             Matcher m = Pattern.compile("([\uE000\uE001])(\\d+)\\1").matcher(book);
             StringBuilder text = new StringBuilder();
             int from = 0, picture = 0;
@@ -188,6 +246,36 @@ public final class Epub {
         } finally {
             zip.close();
         }
+    }
+
+    /** The embedded font that the CSS assigns to html, body or p. */
+    private static String bodyFont(ZipFile zip, String base, java.util.Collection<String> hrefs) throws IOException {
+        Map<String, String> faces = new HashMap<String, String>();
+        List<String> wanted = new ArrayList<String>();
+        for (String href : hrefs) {
+            if (!href.toLowerCase().endsWith(".css")) continue;
+            String name = resolve(base, href);
+            String css = read(zip, name);
+            if (css == null) continue;
+            Matcher rule = Pattern.compile("([^{}]+)\\{([^{}]*)\\}").matcher(css.replaceAll("(?s)/\\*.*?\\*/", ""));
+            while (rule.find()) {
+                Matcher family = Pattern.compile("(?i)font-family\\s*:\\s*[\"']?([^\"';,!}]+)").matcher(rule.group(2));
+                if (!family.find()) continue;
+                String f = family.group(1).trim();
+                String selector = rule.group(1).trim();
+                if (selector.endsWith("@font-face")) {
+                    Matcher url = Pattern.compile("url\\(\\s*[\"']?([^\"')]+)").matcher(rule.group(2));
+                    if (url.find()) faces.put(f, resolve(name.substring(0, name.lastIndexOf('/') + 1), url.group(1).trim()));
+                } else if (selector.matches("(?is)(.*[,\\s])?(html|body|p)(\\s*,.*)?")) {
+                    wanted.add(f);
+                }
+            }
+        }
+        for (String f : wanted) {
+            String entry = faces.get(f);
+            if (entry != null && zip.getEntry(entry) != null) return entry;
+        }
+        return null;
     }
 
     /** Table-of-contents links as {file, fragment, title}. */

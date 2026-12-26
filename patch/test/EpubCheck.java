@@ -17,7 +17,7 @@ public final class EpubCheck {
         File f = new File(args[0]);
         ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f));
         add(z, "META-INF/container.xml", "<container><rootfiles><rootfile full-path='OEBPS/content.opf'/></rootfiles></container>");
-        add(z, "OEBPS/content.opf", "<package><manifest><item href=\"t/two%20b.xhtml\" id=\"b\"/><item id=\"a\" href=\"t/one.xhtml\"/><item id=\"n\" href=\"nav.xhtml\" properties=\"nav\"/></manifest>"
+        add(z, "OEBPS/content.opf", "<package><manifest><item href=\"t/two%20b.xhtml\" id=\"b\"/><item id=\"a\" href=\"t/one.xhtml\"/><item id=\"c\" href=\"s/a.css\"/><item id=\"n\" href=\"nav.xhtml\" properties=\"nav\"/></manifest>"
                 + "<spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>");
         StringBuilder many = new StringBuilder();
         for (int i = 1; i <= 200; i++) many.append("<p>").append(i).append("번째 문단입니다.</p>\n");
@@ -30,6 +30,8 @@ public final class EpubCheck {
         z.write(png);
         z.closeEntry();
         add(z, "OEBPS/t/two b.xhtml", "<html><head/><body><style>p{}</style><img src='../img/p.png'/><p id='s2'>둘째<br/>장</p></body></html>");
+        add(z, "OEBPS/s/a.css", "@font-face { font-family: \"Batang\"; src: url(../f/x.ttf); }\n/* c */ h1, body { font-family: \"Batang\" !important; }");
+        add(z, "OEBPS/f/x.ttf", "not really a font");
         z.close();
 
         Epub.Book book = Epub.toBook(f);
@@ -39,6 +41,11 @@ public final class EpubCheck {
         check(!text.contains("숨김") && !text.contains("p{}") && !text.contains("<"), text);
         check(book.images.toString().equals(text.indexOf("[삽화 1]") + "\tOEBPS/img/p.png\n"), book.images.toString());
         check(book.toc.toString().equals("0\t처음\n" + text.lastIndexOf("둘째\n장") + "\t둘째 장\n"), book.toc.toString());
+        check("OEBPS/f/x.ttf".equals(book.font), String.valueOf(book.font));
+        float[] widths = new float[0x10000];
+        widths[0xD55C] = 40f;
+        Epub.pairWidths(widths);
+        check(widths[0xD800] == 40f && widths[0xDBFF] == 40f && widths[0xDC00] == 0f && widths[0xDFFF] == 0f && widths[0xE000] == 0f, "pairs");
         check(Epub.is("/a/b.EPUB") && !Epub.is("a.txt") && !Epub.is("pub"), "extension");
         System.out.println("OK");
     }
