@@ -132,9 +132,28 @@ public final class SideExtra {
             box.setOrientation(LinearLayout.VERTICAL);
             list.addView(box, 0);
             refresh(a, box);
+            addSearchButton(a);
         } catch (Throwable t) {
             t.printStackTrace();
         }
+    }
+
+    /** Title-bar shortcut to the existing sidebar "파일찾기". */
+    private static void addSearchButton(Activity a) {
+        View option = id(a, "btn_option_menu");
+        final View find = id(a, "btn_menu_file_find");
+        if (option == null || find == null) return;
+        ViewGroup bar = (ViewGroup) option.getParent();
+        TextView search = row(a, "검색", 14, 0xff7fc4ff, 0);
+        search.setPadding(dp(a, 12), 0, dp(a, 12), 0);
+        search.setGravity(android.view.Gravity.CENTER);
+        search.setClickable(true);
+        search.setBackgroundResource(sel(a));
+        search.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { find.performClick(); }
+        });
+        bar.addView(search, bar.indexOfChild(option),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private static void refresh(final Activity a, final LinearLayout box) {

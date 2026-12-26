@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | 패키지 | `com.bossxor.scrollbox` |
-| 버전 | **1.0.14** (versionCode **114**) |
+| 버전 | **1.0.17** (versionCode **117**) |
 | minSdk / targetSdk | 9 / 28 |
 | 기반 | legacy viewer patch (패키지·브랜딩 교체) |
 | 저장소 | https://github.com/bossxor/tool_ScrollBox |
@@ -16,7 +16,9 @@
 ## 다운로드
 
 - 작업 로그: [bossxor.netlify.app](https://bossxor.netlify.app/)
-- APK: [`ScrollBox.apk`](https://github.com/bossxor/tool_ScrollBox/raw/main/releases/ScrollBox.apk) (v1.0.14)
+- APK: [`ScrollBox.apk`](https://github.com/bossxor/tool_ScrollBox/raw/main/releases/ScrollBox.apk) (v1.0.17)
+
+> **1.0.14에서 올리는 경우:** 1.0.17은 서명 키가 달라 덮어쓰기 설치가 안 됩니다. 앱에서 `Backup & Restore & Init` → 백업 후 삭제·설치하고 복원하세요. 즐겨찾기·글꼴·잠금·정렬 설정은 백업에 없습니다.
 
 ```bash
 adb install -r releases/ScrollBox.apk
@@ -34,15 +36,23 @@ adb install releases/ScrollBox.apk
 - 텍스트 뷰어: 한글 인코딩·이어읽기·검색·책갈피·테마·밝기·볼륨키·전체화면(내비 숨김) 등
 - 이미지/만화(zip·cbz 등), 최근 목록, 설정
 
+### EPUB
+- 본문 텍스트 읽기·이어읽기·파일 검색. 서식은 표시하지 않고, DRM 파일은 열 수 없음
+- **목차**: 화면 아래 버튼 → 항목이 있는 쪽으로 이동
+- **삽화**: 본문에 `[삽화 N]` 표시, 화면 아래 버튼으로 전체 화면 보기(좌우 터치로 넘김)
+
 ### 추가
 - 앱 잠금: **PIN 또는 패턴 중 택1**(+ 선택적 **생체**: 지문 성공 시 바로 입장, 실패 시 PIN/패턴) + **재잠금 타임아웃**(즉시/1/5/15분)
-- 사이드바 하단 버전 표시 (`ScrollBox 1.0.14`)
+- 사이드바 하단 버전 표시 (`ScrollBox 1.0.17`)
 - 뷰어: 하단 내비만 숨기고, **상태바 표시함** 설정 존중
 - **페이지 넘김**: 상하 터치 시 1줄 겹침 — 스크롤 후 넘김에서 한 줄 건너뜀 완화
 - **백업/복원**: 설정·최근목록·책갈피(이어읽기 위치)·테마 설정값(배경 이미지 제외)·파일별 인코딩 — 생성 직후 공유 시트
 - Android 11+: **모든 파일 접근** 안내 (파일 목록 진입 시)
 - 텍스트: 경로별 인코딩 자동 고정(감지 결과 저장·재오픈 시 복원)
 
+- **1.0.17**: EPUB 목차·삽화, 옛 광고 서버 접속 제거, 상태바에 첫 두 줄이 가려지던 문제 수정(두 줄짜리 파일이 빈 화면이던 원인)
+- **1.0.16**: EPUB 지원, 파일 목록 두 줄 표시(제목이 좁아지지 않음), 목록 상단 검색 버튼
+- **1.0.15**: 파일 정렬 기준(이름순 / 최근 읽은 순)
 - **1.0.14**: 파일 목록 날짜를 마지막으로 읽은 날짜+시간으로 표시, 읽고 돌아오면 목록 즉시 갱신
 - **1.0.13**: 시작 시 파일 목록이 ~30초 늦게 뜨던 문제 수정(옛 GCM 푸시 등록이 AsyncTask 큐를 막던 것 제거)
 - **1.0.12**: 파일 목록 첫 로딩 지연 수정(읽음 진행률 조회 O(n²) → 캐시 맵)
@@ -58,20 +68,20 @@ adb install releases/ScrollBox.apk
 
 ## 빌드 (패치 APK)
 
-작업 트리: `_diff/v105` (apktool).
+1.0.14 APK를 기준으로 두 단계를 거칩니다. JDK 17, Android SDK(build-tools 35.0.0, android-35), apktool 2.11.1이 필요하고 1단계는 `apktool` 명령이 PATH에 있어야 합니다.
 
-```bash
-apktool b <작업폴더> -o ScrollBox-unsigned.apk --use-aapt1
-# d8로 SbUx.dex 병합 → zipalign + apksigner (scrollbox.keystore, alias scrollbox)
+```powershell
+git archive -o base.zip 4730267 releases/ScrollBox.apk; Expand-Archive base.zip base
+patch/build-file-order.ps1 -WorkDirectory build15 -SourceApk base/releases/ScrollBox.apk
+patch/build-epub.ps1 -WorkDirectory build17 -ApktoolJar apktool.jar -SourceApk build15/ScrollBox-1.0.15-unsigned.apk
+apksigner sign --ks <keystore> --out ScrollBox.apk build17/ScrollBox-1.0.17-aligned.apk
 ```
+
+EPUB 변환 자체 점검: `patch/test/EpubCheck.java`.
 
 ## 디렉터리
 
 ```
 releases/ScrollBox.apk   # 배포용 서명 APK
-_diff/v105/              # apktool 패치 소스
+patch/                   # 빌드 스크립트, Java 헬퍼, 레이아웃
 ```
-
-## patch/java
-
-1.0.11에서 추가한 Java 헬퍼(LockUi, SideExtra). javac → d8 → baksmali 로 smali 변환 후 apktool 작업 트리에 복사.
