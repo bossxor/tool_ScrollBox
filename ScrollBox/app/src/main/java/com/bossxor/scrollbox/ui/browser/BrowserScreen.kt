@@ -450,9 +450,13 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     if (newName.isNotBlank()) {
-                        if (newIsFolder) FileOps.createFolder(current, newName)
+                        val created = if (newIsFolder) FileOps.createFolder(current, newName)
                         else FileOps.createEmptyTxt(current, newName)
-                        refresh(); showNew = false
+                        if (created == null) {
+                            Toast.makeText(ctx, "만들지 못했습니다. 이름·권한을 확인하세요.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            refresh(); showNew = false
+                        }
                     }
                 }) { Text("생성") }
             },
@@ -465,7 +469,15 @@ private fun BrowserPane(onOpenFile: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { pendingDelete = emptyList() },
             title = { Text("${files.size}개 항목을 삭제할까요?") },
-            text = { Text("${files.first().name} 외 ${files.size - 1}개. 삭제한 항목은 되돌릴 수 없습니다.") },
+            text = {
+                Text(
+                    buildString {
+                        if (files.size == 1) append(files.first().name)
+                        else append("${files.first().name} 외 ${files.size - 1}개")
+                        append("\n삭제한 항목은 되돌릴 수 없습니다.")
+                    }
+                )
+            },
             confirmButton = { TextButton(onClick = {
                 pendingDelete = emptyList()
                 fileOperationBusy = true
@@ -617,6 +629,7 @@ private fun RecentPane(onOpenFile: (String) -> Unit) {
 private fun FavPane(onOpenFile: (String) -> Unit) {
     val app = ScrollBoxApp.instance
     val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf(listOf<Favorite>()) }
     LaunchedEffect(Unit) { list = app.db.favorites().all() }
     if (list.isEmpty()) {
@@ -631,7 +644,7 @@ private fun FavPane(onOpenFile: (String) -> Unit) {
                     supportingContent = { Text(f.path, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingContent = {
                         IconButton(onClick = {
-                            kotlinx.coroutines.MainScope().launch {
+                            scope.launch {
                                 app.db.favorites().delete(f.path)
                                 list = app.db.favorites().all()
                             }

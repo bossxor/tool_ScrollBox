@@ -90,15 +90,23 @@ object FileOps {
     internal fun renameWithResult(f: File, newName: String): RenameResult = SafeRename.rename(f, newName)
 
     fun createFolder(parent: File, name: String): File? {
+        if (!isSimpleEntryName(name)) return null
         val d = File(parent, name)
-        return if (d.mkdirs() || d.exists()) d else null
+        if (d.exists()) return null
+        return if (d.mkdirs()) d else null
     }
 
     fun createEmptyTxt(parent: File, name: String): File? {
+        if (!isSimpleEntryName(name)) return null
         val n = if (name.endsWith(".txt", true)) name else "$name.txt"
         val f = uniqueName(File(parent, n))
         return try { f.writeText(""); f } catch (_: Exception) { null }
     }
+
+    /** Reject blank names and path/control characters so create/rename stay in one directory. */
+    internal fun isSimpleEntryName(name: String): Boolean =
+        name.isNotBlank() && name != "." && name != ".." &&
+            name.none { it == '/' || it == '\\' || it.isISOControl() }
 
     private fun uniqueName(f: File): File {
         if (!f.exists()) return f
