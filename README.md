@@ -7,11 +7,13 @@
 | | |
 |---|---|
 | 패키지 | `com.bossxor.scrollbox` |
-| 버전 | **1.0.18** (versionCode **118**) |
-| minSdk / targetSdk | 9 / 28 |
-| 기반 | legacy viewer patch (패키지·브랜딩 교체) |
+| 배포 APK | **1.0.18** (versionCode **118**) — `releases/ScrollBox.apk` |
+| Compose 소스 | `ScrollBox/` — versionName **1.0.1** (versionCode **2**), minSdk 26 / targetSdk 34 |
+| 배포 APK 기반 | legacy viewer patch (패키지·브랜딩 교체), minSdk 9 / targetSdk 28 |
 | 저장소 | https://github.com/bossxor/tool_ScrollBox |
 | 작업 로그 | https://bossxor.netlify.app/ |
+
+> **두 갈래:** 지금 설치해 쓰는 앱은 `releases/ScrollBox.apk`(패치 빌드)다. `ScrollBox/`는 같은 패키지명의 Compose 재작성 소스이며, 기능·버전이 배포 APK와 아직 같지 않다.
 
 ## 다운로드
 
@@ -29,7 +31,7 @@ adb install releases/ScrollBox.apk
 
 ## 주요 기능
 
-기존 뷰어 기능을 유지하고, 아래를 정리·추가했다.
+기존 뷰어 기능을 유지하고, 아래를 정리·추가했다. (배포 APK 기준)
 
 ### 유지 (핵심)
 - 파일 탐색: 정렬·필터·복사/이동/삭제/이름변경·폴더·txt 생성·검색·홈 경로 등
@@ -67,6 +69,18 @@ adb install releases/ScrollBox.apk
 - 사이드바: 로그인, 공지, FAQ, 버전정보 화면
 - 웹소설 설정
 
+## Compose 소스 (`ScrollBox/`)
+
+재작성 중인 Jetpack Compose 프로젝트. 배포 APK의 패치 Java와 코드 경로가 다르다.
+
+```bash
+cd ScrollBox
+# Windows: gradlew.bat  /  Linux·macOS: ./gradlew
+./gradlew :app:test
+```
+
+단위 테스트(JVM): 백업 JSON, 안전 이름변경, 파일 이동/생성, 텍스트·EPUB 열기, 읽기 위치 저장.
+
 ## 빌드 (패치 APK)
 
 1.0.14 APK를 기준으로 두 단계를 거칩니다. JDK 17, Android SDK(build-tools 35.0.0, android-35), apktool 2.11.1이 필요하고 1단계는 `apktool` 명령이 PATH에 있어야 합니다.
@@ -84,5 +98,7 @@ EPUB 변환 자체 점검: `patch/test/EpubCheck.java`.
 
 ```
 releases/ScrollBox.apk   # 배포용 서명 APK
-patch/                   # 빌드 스크립트, Java 헬퍼, 레이아웃
+patch/                   # 패치 빌드 스크립트, Java 헬퍼, 레이아웃
+ScrollBox/               # Compose 재작성 소스 + 단위 테스트
+QUALITY_REVIEW.md        # 배포 APK / Compose 구분 점검 메모
 ```
